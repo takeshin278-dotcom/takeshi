@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>太陽・月 方位マップ</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,'Helvetica Neue',sans-serif;background:#eeeee8;height:100dvh;display:flex;flex-direction:column}
+#header{padding:10px 12px 6px;background:#fff;border-bottom:1px solid #ddd}
+#header h1{font-size:15px;font-weight:700;margin-bottom:8px;color:#222}
+#btn-row{display:flex;gap:8px;margin-bottom:8px}
+#gps-btn{flex:1;padding:11px;background:#1D9E75;color:#fff;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer}
+#gps-btn:disabled{background:#aaa}
+#manual-toggle{padding:11px 14px;background:#fff;color:#444;border:1px solid #ccc;border-radius:10px;font-size:13px;cursor:pointer;white-space:nowrap}
+#manual-form{display:none;background:#f8f8f4;border-radius:10px;padding:10px;margin-bottom:8px;gap:8px;align-items:center;flex-wrap:wrap}
+#manual-form label{font-size:12px;color:#666}
+#manual-form input{width:110px;padding:6px 8px;border:1px solid #ccc;border-radius:8px;font-size:14px}
+#manual-form button{padding:7px 14px;background:#1D9E75;color:#fff;border:none;border-radius:8px;font-size:13px;cursor:pointer}
+#status{font-size:12px;color:#666;padding:4px 2px;min-height:1.6em}
+#map{flex:1;min-height:0}
+#footer{background:#fff;border-top:1px solid #ddd;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.time-row{display:flex;align-items:center;gap:8px}
+.time-row label{font-size:12px;color:#888;white-space:nowrap}
+.time-row input[type=range]{flex:1;accent-color:#1D9E75}
+#tlabel{font-size:13px;font-weight:700;min-width:40px;text-align:right}
+#now-btn{padding:4px 10px;border:1px solid #ccc;border-radius:8px;background:transparent;font-size:12px;cursor:pointer}
+.info-row{display:flex;gap:6px}
+.card{flex:1;background:#f5f5f0;border-radius:8px;padding:8px 10px}
+.card-lbl{font-size:10px;color:#999;margin-bottom:2px}
+.card-val{font-size:16px;font-weight:700}
+.card-sub{font-size:10px;color:#888;margin-top:1px}
+.sun{color:#C87800}.moon{color:#534AB7}
+</style>
+</head>
+<body>
+
+<div id="header">
+  <h1>☀ 太陽・🌙 月 方位マップ</h1>
+  <div id="btn-row">
+    <button id="gps-btn" onclick="getGPS()">📍 GPS取得</button>
+    <button id="manual-toggle" onclick="toggleManual()">手入力</button>
+  </div>
+  <div id="manual-form" style="display:flex">
+    <label>緯度</label>
+    <input type="number" id="mlat" step="0.0001" placeholder="例: 35.6812">
+    <label>経度</label>
+    <input type="number" id="mlon" step="0.0001" placeholder="例: 139.7671">
+    <button onclick="applyManual()">OK</button>
+  </div>
+  <div id="status">📍 GPS取得ボタンを押してください（失敗した場合は手入力）</div>
+</div>
+
+<div id="map"></div>
+
+<div id="footer">
+  <div class="time-row">
+    <label>時刻</label>
+    <input type="range" id="tslider" min="0" max="1439" step="5" value="720" oninput="onSlide()">
+    <span id="tlabel">--:--</span>
+    <button id="now-btn" onclick="setNow()">今</button>
+  </div>
+  <div class="info-row">
+    <div class="card">
+      <div class="card-lbl">☀ 太陽</div>
+      <div class="card-val sun" id="s-az">--°</div>
+      <div class="card-sub" id="s-info">---</div>
+    </div>
+    <div class="card">
+      <div class="card-lbl">🌙 月</div>
+      <div class="card-val moon" id="m-az">--°</div>
+      <div class="card-sub" id="m-info">---</div>
+    </div>
+    <div class="card">
+      <div class="card-lbl">🌅 日出/日入</div>
+      <div class="card-val" id="s-times" style="font-size:12px;line-height:1.6">--:--<br>--:--</div>
+    </div>
+    <div class="card">
+      <div class="card-lbl">🌕 月相</div>
+      <div class="card-val moon" id="m-ill" style="font-size:14px">--%</div>
+      <div class="card-sub" id="m-phase">---</div>
+    </div>
+  </div>
+</div>
+
+<script>
+/* SunCalc 1.9.0 embedded */
+var SunCalc=function(){
+  var PI=Math.PI,sin=Math.sin,cos=Math.cos,tan=Math.tan,
+      asin=Math.asin,atan2=Math.atan2,acos=Math.acos,
+      rad=PI/180,e=rad*23.4397,dayMs=86400000,
+      J1970=2440588,J2000=2451545;
+  function toJ(d){return d.valueOf()/dayMs-.5+J1970}
+  function toD(d){return toJ(d)-J2000}
+  function rA(l,b){return atan2(sin(l)*cos(e)-tan(b)*sin(e),cos(l))}
+  function de(l,b){return asin(sin(b)*cos(e)+cos(b)*sin(e)*sin(l))}
+  function az(H,p,d){return atan2(sin(H),cos(H)*sin(p)-tan(d)*cos(p))}
+  function al(H,p,d){return asin(sin(p)*sin(d)+cos(p)*cos(d)*cos(H))}
+  function st(d,lw){return rad*(280.16+360.9856235*d)-lw}
+  function rf(h){if(h<0)h=0;return 2.9e-4/Math.tan(h+1.253e-2/(h+.1))}
+  function sma(d){return rad*(357.5291+.98560028*d)}
+  function ecl(M){return M+rad*(1.9148*sin(M)+.02*sin(2*M)+.0003*sin(3*M))+rad*102.9372+PI}
+  function sc(d){var M=sma(d),L=ecl(M);return{dec:de(L,0),ra:rA(L,0)}}
+  function mc(d){
+    var L=rad*(218.316+13.176396*d),M=rad*(134.963+13.064993*d),F=rad*(93.272+13.22935*d),
+        l=L+rad*6.289*sin(M),b=rad*5.128*sin(F);
+    return{ra:rA(l,b),dec:de(l,b),dist:385001-20905*cos(M)}
+  }
+  var S={};
+  S.getPosition=function(date,lat,lng){
+    var lw=rad*-lng,phi=rad*lat,d=toD(date),c=sc(d),H=st(d,lw)-c.ra;
+    return{azimuth:az(H,phi,c.dec),altitude:al(H,phi,c.dec)}
+  };
+  S.getMoonPosition=function(date,lat,lng){
+    var lw=rad*-lng,phi=rad*lat,d=toD(date),c=mc(d),H=st(d,lw)-c.ra,h=al(H,phi,c.dec)+rf(al(H,phi,c.dec));
+    return{azimuth:az(H,phi,c.dec),altitude:h}
+  };
+  S.getMoonIllumination=function(date){
+    var d=toD(date||new Date()),s=sc(d),m=mc(d),
+        phi=acos(sin(s.dec)*sin(m.dec)+cos(s.dec)*cos(m.dec)*cos(s.ra-m.ra)),
+        inc=atan2(149598000*sin(phi),m.dist-149598000*cos(phi)),
+        angle=atan2(cos(s.dec)*sin(s.ra-m.ra),sin(s.dec)*cos(m.dec)-cos(s.dec)*sin(m.dec)*cos(s.ra-m.ra));
+    return{fraction:(1+cos(inc))/2,angle:angle}
+  };
+  var J0=.0009;
+  function jc(d,lw){return Math.round(d-J0-lw/(2*PI))}
+  function apt(Ht,lw,n){return J0+(Ht+lw)/(2*PI)+n}
+  function stj(ds,M,L){return J2000+ds+.0053*sin(M)-.0069*sin(2*L)}
+  function getSetJ(h,lw,phi,d,n,M,L){
+    var w=acos((sin(h)-sin(phi)*sin(d))/(cos(phi)*cos(d))),a=apt(w,lw,n);
+    return stj(a,M,L)
+  }
+  S.getTimes=function(date,lat,lng){
+    var lw=rad*-lng,phi=rad*lat,d=toD(date),n=jc(d,lw),ds=apt(0,lw,n),
+        M=sma(ds),L=ecl(M),dec2=de(L,0),Jnoon=stj(ds,M,L),
+        result={};
+    var ts=[[-0.833,'sunrise','sunset'],[-6,'dawn','dusk'],[-12,'nauticalDawn','nauticalDusk'],[-18,'nightEnd','night']];
+    for(var i=0;i<ts.length;i++){
+      try{
+        var h0=ts[i][0]*rad,Jset=getSetJ(h0,lw,phi,dec2,n,M,L),Jrise=Jnoon-(Jset-Jnoon);
+        result[ts[i][1]]=new Date((Jrise+.5-J1970)*dayMs);
+        result[ts[i][2]]=new Date((Jset+.5-J1970)*dayMs);
+      }catch(e2){}
+    }
+    return result
+  };
+  return S;
+}();
+
+/* ---- App ---- */
+var userLat=null,userLon=null,sliderMin=null;
+var leafMap=null,userMk=null,sunLine=null,moonLine=null,sunMk=null,moonMk=null;
+
+function pad(n){return String(Math.floor(n)).padStart(2,'0')}
+function fmt(d){return pad(d.getHours())+':'+pad(d.getMinutes())}
+function azDir(a){return['北','北北東','北東','東北東','東','東南東','南東','南南東','南','南南西','南西','西南西','西','西北西','北西','北北西'][Math.round(a/22.5)%16]}
+function phaseName(angle){var a=((angle*180/Math.PI)+360)%360;return a<22.5?'新月':a<67.5?'三日月':a<112.5?'上弦':a<157.5?'十三夜':a<202.5?'満月':a<247.5?'十六夜':a<292.5?'下弦':'有明月'}
+
+function dest(lat,lon,azDeg,km){
+  var PI=Math.PI,R=6371,d=km/R,azR=azDeg*PI/180;
+  var lat1=lat*PI/180,lon1=lon*PI/180;
+  var lat2=Math.asin(Math.sin(lat1)*Math.cos(d)+Math.cos(lat1)*Math.sin(d)*Math.cos(azR));
+  var lon2=lon1+Math.atan2(Math.sin(azR)*Math.sin(d)*Math.cos(lat1),Math.cos(d)-Math.sin(lat1)*Math.sin(lat2));
+  return[lat2*180/PI,lon2*180/PI]
+}
+
+function setStatus(msg,color){
+  var el=document.getElementById('status');
+  el.textContent=msg;
+  el.style.color=color||'#666';
+}
+
+function getDateTime(){
+  var now=new Date(),base=new Date(now.getFullYear(),now.getMonth(),now.getDate(),0,0,0);
+  var m=sliderMin!==null?sliderMin:now.getHours()*60+now.getMinutes();
+  return new Date(base.getTime()+m*60000)
+}
+
+function initMap(){
+  if(leafMap)return;
+  leafMap=L.map('map').setView([35.68,139.76],10);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+    attribution:'© OpenStreetMap contributors',maxZoom:19
+  }).addTo(leafMap);
+}
+
+function placeMarkerAndLines(lat,lon){
+  userLat=lat; userLon=lon;
+  initMap();
+  leafMap.setView([lat,lon],13);
+  if(userMk)userMk.remove();
+  userMk=L.circleMarker([lat,lon],{
+    radius:11,color:'#fff',fillColor:'#1D9E75',fillOpacity:1,weight:3
+  }).addTo(leafMap).bindPopup('📍 現在地');
+  setNow();
+}
+
+function updateLines(){
+  if(!userLat||!leafMap)return;
+  var dt=getDateTime();
+  var sp=SunCalc.getPosition(dt,userLat,userLon);
+  var sAz=(sp.azimuth*180/Math.PI+180)%360, sAlt=sp.altitude*180/Math.PI, sBelow=sAlt<0;
+  var mp=SunCalc.getMoonPosition(dt,userLat,userLon);
+  var mAz=(mp.azimuth*180/Math.PI+180)%360, mAlt=mp.altitude*180/Math.PI, mBelow=mAlt<0;
+  var illum=SunCalc.getMoonIllumination(dt);
+  var times=SunCalc.getTimes(dt,userLat,userLon);
+
+  if(sunLine){sunLine.remove();sunLine=null}
+  if(moonLine){moonLine.remove();moonLine=null}
+  if(sunMk){sunMk.remove();sunMk=null}
+  if(moonMk){moonMk.remove();moonMk=null}
+
+  var sPop='☀ 太陽<br>方位 '+Math.round(sAz)+'° ('+azDir(sAz)+')<br>仰角 '+sAlt.toFixed(1)+'°'+(sBelow?'<br><b>地平線下</b>（方角は正確）':'');
+  var mPop='🌙 月<br>方位 '+Math.round(mAz)+'° ('+azDir(mAz)+')<br>仰角 '+mAlt.toFixed(1)+'°<br>'+phaseName(illum.angle)+' 輝面率'+Math.round(illum.fraction*100)+'%'+(mBelow?'<br><b>地平線下</b>（方角は正確）':'');
+
+  sunLine=L.polyline([[userLat,userLon],dest(userLat,userLon,sAz,500)],{
+    color:'#E89A00',weight:5,opacity:.85,dashArray:sBelow?'12 7':null
+  }).addTo(leafMap).bindPopup(sPop);
+
+  moonLine=L.polyline([[userLat,userLon],dest(userLat,userLon,mAz,500)],{
+    color:'#534AB7',weight:5,opacity:.85,dashArray:mBelow?'12 7':null
+  }).addTo(leafMap).bindPopup(mPop);
+
+  var mkIcon=function(emoji,label,color,sz){
+    return L.divIcon({
+      html:'<div style="text-align:center;line-height:1"><div style="font-size:'+sz+'px">'+emoji+'</div>'
+        +'<div style="font-size:11px;font-weight:700;color:'+color+';background:rgba(255,255,255,0.88);border-radius:4px;padding:1px 5px;margin-top:1px;white-space:nowrap">'+label+'</div></div>',
+      className:'',iconSize:[70,48],iconAnchor:[35,10]
+    })
+  };
+  sunMk=L.marker(dest(userLat,userLon,sAz,480),{
+    icon:mkIcon('☀',Math.round(sAz)+'° '+azDir(sAz)+(sBelow?' ▼':''),'#C87800',34),zIndexOffset:100
+  }).addTo(leafMap).bindPopup(sPop);
+  moonMk=L.marker(dest(userLat,userLon,mAz,480),{
+    icon:mkIcon('🌙',Math.round(mAz)+'° '+azDir(mAz)+(mBelow?' ▼':''),'#534AB7',28),zIndexOffset:100
+  }).addTo(leafMap).bindPopup(mPop);
+
+  document.getElementById('s-az').textContent=Math.round(sAz)+'°';
+  document.getElementById('s-info').textContent=azDir(sAz)+'  仰角'+sAlt.toFixed(1)+'°'+(sBelow?' ▼地平線下':'');
+  document.getElementById('m-az').textContent=Math.round(mAz)+'°';
+  document.getElementById('m-info').textContent=azDir(mAz)+'  仰角'+mAlt.toFixed(1)+'°'+(mBelow?' ▼地平線下':'');
+  document.getElementById('m-ill').textContent=Math.round(illum.fraction*100)+'%';
+  document.getElementById('m-phase').textContent=phaseName(illum.angle);
+  if(times.sunrise&&times.sunset){
+    document.getElementById('s-times').innerHTML=fmt(times.sunrise)+'<br>'+fmt(times.sunset);
+  }else{
+    document.getElementById('s-times').innerHTML='白夜/極夜';
+  }
+}
+
+function getGPS(){
+  var btn=document.getElementById('gps-btn');
+  if(!navigator.geolocation){
+    setStatus('⚠ このブラウザはGPSに非対応です。手入力を使ってください。','#c00');
+    return;
+  }
+  btn.disabled=true;
+  btn.textContent='取得中...';
+  setStatus('📡 GPS取得中... (最大15秒)','#1D9E75');
+
+  navigator.geolocation.getCurrentPosition(
+    function(pos){
+      var lat=pos.coords.latitude, lon=pos.coords.longitude;
+      setStatus('✅ 取得完了: 緯度'+lat.toFixed(4)+'  経度'+lon.toFixed(4)+'  ※線をタップで詳細','#1D9E75');
+      placeMarkerAndLines(lat,lon);
+      btn.disabled=false;
+      btn.textContent='📍 GPS再取得';
+    },
+    function(err){
+      var msg='⚠ GPS失敗: ';
+      if(err.code===1)msg+='位置情報の許可が拒否されています。ブラウザ/OS設定で許可してください。';
+      else if(err.code===2)msg+='位置情報を取得できませんでした。屋外で再試行してください。';
+      else if(err.code===3)msg+='タイムアウト。再度お試しください。';
+      else msg+=err.message;
+      setStatus(msg,'#c00');
+      btn.disabled=false;
+      btn.textContent='📍 GPS取得';
+    },
+    {enableHighAccuracy:true,timeout:15000,maximumAge:0}
+  );
+}
+
+function toggleManual(){
+  var f=document.getElementById('manual-form');
+  f.style.display=f.style.display==='none'?'flex':'none';
+}
+
+function applyManual(){
+  var lat=parseFloat(document.getElementById('mlat').value);
+  var lon=parseFloat(document.getElementById('mlon').value);
+  if(isNaN(lat)||isNaN(lon)){setStatus('⚠ 数値を入力してください','#c00');return;}
+  setStatus('✅ 手入力: 緯度'+lat.toFixed(4)+'  経度'+lon.toFixed(4),'#1D9E75');
+  document.getElementById('manual-form').style.display='none';
+  placeMarkerAndLines(lat,lon);
+}
+
+function onSlide(){
+  var v=parseInt(document.getElementById('tslider').value);
+  sliderMin=v;
+  document.getElementById('tlabel').textContent=pad(v/60)+':'+pad(v%60);
+  updateLines();
+}
+
+function setNow(){
+  var now=new Date(),m=now.getHours()*60+now.getMinutes();
+  sliderMin=m;
+  document.getElementById('tslider').value=m;
+  document.getElementById('tlabel').textContent=pad(now.getHours())+':'+pad(now.getMinutes());
+  updateLines();
+}
+
+initMap();
+setNow();
+</script>
+</body>
+</html>
